@@ -283,11 +283,11 @@ void VoiceAssistant::update_pre_roll_() {
 #endif
   bool running = this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running());
   if (!wanted) {
-    if (running) {
-      this->mic_source_->stop();
-      if (this->mic_source2_) {
-        this->mic_source2_->stop();
-      }
+    // Unconditionally: a source still starting isn't running yet, and stop() does
+    // nothing to one that isn't started.
+    this->mic_source_->stop();
+    if (this->mic_source2_) {
+      this->mic_source2_->stop();
     }
     this->deallocate_buffers_();
     return;
@@ -625,7 +625,9 @@ void VoiceAssistant::loop() {
       this->pre_roll_alloc_failed_ = false;
       // Local patch: keep the pre-roll only for a wake-word start. A button press,
       // a Home Assistant-initiated start or a follow-up turn starts clean, as stock.
-      if (this->pre_roll_ms_ > 0 && !this->wake_word_.empty() && !this->continue_conversation_) {
+      bool keep_pre_roll = this->wake_word_start_;
+      this->wake_word_start_ = false;
+      if (this->pre_roll_ms_ > 0 && keep_pre_roll) {
         size_t keep_bytes = this->pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t);
 #ifdef USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL
         this->capture_debug_pre_roll_(keep_bytes);
@@ -1032,6 +1034,10 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
   if (this->state_ == State::IDLE) {
     this->continuous_ = continuous;
     this->silence_detection_ = silence_detection;
+    // Local patch: the voice_assistant.start action sets the wake word just before
+    // calling this, so this is where a wake-word start is known. Decided here rather
+    // than from continue_conversation_, which a skipped follow-up turn leaves set.
+    this->wake_word_start_ = !continuous && !this->wake_word_.empty();
 
     this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
   }
@@ -1040,6 +1046,7 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
 void VoiceAssistant::request_stop() {
   this->continuous_ = false;
   this->continue_conversation_ = false;
+  this->wake_word_start_ = false;  // Local patch
 
   switch (this->state_) {
     case State::IDLE:

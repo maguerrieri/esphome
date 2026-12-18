@@ -253,6 +253,7 @@ class VoiceAssistant final : public Component {
   size_t ring_buffer_size_() const;
   uint32_t pre_roll_ms_{0};
   bool pre_roll_alloc_failed_{false};
+  bool wake_word_start_{false};  // the next START_MICROPHONE keeps the pre-roll
   uint32_t debug_pre_roll_ms_{0};
   uint32_t debug_pre_roll_max_ms_{0};
   const char *debug_pre_roll_url_{nullptr};
