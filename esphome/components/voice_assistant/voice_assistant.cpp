@@ -434,7 +434,9 @@ void VoiceAssistant::upload_debug_pre_roll_() {
   snprintf(age, sizeof(age), "%" PRIu32, static_cast<uint32_t>(millis() - this->debug_pre_roll_captured_at_));
   esp_http_client_set_header(client, "X-Capture-Age-Ms", age);
   // Lets Home Assistant look only at this device's runs.
-  esp_http_client_set_header(client, "X-Device-MAC", get_mac_address().c_str());
+  char mac[MAC_ADDRESS_BUFFER_SIZE];
+  get_mac_address_into_buffer(mac);
+  esp_http_client_set_header(client, "X-Device-MAC", mac);
   const char *failure = nullptr;
   esp_err_t err = esp_http_client_open(client, sizeof(header) + data_bytes);
   if (err != ESP_OK) {
