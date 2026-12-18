@@ -198,7 +198,7 @@ class VoiceAssistant final : public Component {
   // wake-word start. The max sizes the buffers; set_debug_pre_roll_ms lowers it at
   // runtime (0 = no upload).
   void set_debug_pre_roll_max_ms(uint32_t ms) { this->debug_pre_roll_max_ms_ = this->debug_pre_roll_ms_ = ms; }
-  void set_debug_pre_roll_ms(uint32_t ms) { this->debug_pre_roll_ms_ = std::min(ms, this->debug_pre_roll_max_ms_); }
+  void set_debug_pre_roll_ms(uint32_t ms);
   void set_debug_pre_roll_url(const char *url) { this->debug_pre_roll_url_ = url; }
 
   void set_noise_suppression_level(uint8_t noise_suppression_level) {
