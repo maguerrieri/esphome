@@ -111,7 +111,7 @@ def _merged_esphome_release() -> str:
 
     const = Path(__file__).resolve().parents[2] / "const.py"
     try:
-        tree = ast.parse(const.read_text(), str(const))
+        tree = ast.parse(const.read_text(encoding="utf-8"), str(const))
     except OSError as err:
         raise cv.Invalid(
             f"This voice_assistant is maguerrieri/esphome's voice-pe, but it can't read "

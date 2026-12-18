@@ -330,7 +330,9 @@ void VoiceAssistant::update_pre_roll_() {
     return;
   }
   if (!this->allocate_buffers_()) {
-    // Don't retry every loop; the next pipeline start allocates (and logs) again.
+    // Don't retry every loop, or hold what did get allocated; the next pipeline
+    // start allocates (and logs) again.
+    this->deallocate_buffers_();
     this->pre_roll_alloc_failed_ = true;
     return;
   }
