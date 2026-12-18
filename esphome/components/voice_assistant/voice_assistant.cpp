@@ -11,8 +11,10 @@
 #include <cstdio>
 
 #ifdef USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL
-#include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+#include <esp_crt_bundle.h>
+#endif
 #endif
 
 namespace esphome::voice_assistant {
@@ -289,10 +291,6 @@ void VoiceAssistant::clear_buffers_(size_t keep_bytes) {
 #endif
 }
 
-// Local patch: while idle, keep the microphone sources and ring buffers running
-// so they always hold the latest audio (RingBuffer::write drops the oldest bytes
-// when full), but only while the on-device wake word is listening and Home
-// Assistant is connected, the only times a wake-word start can happen.
 void VoiceAssistant::set_debug_pre_roll_ms(uint32_t ms) {
   this->debug_pre_roll_ms_ = std::min(ms, this->debug_pre_roll_max_ms_);
 #ifdef USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL
@@ -304,6 +302,10 @@ void VoiceAssistant::set_debug_pre_roll_ms(uint32_t ms) {
 #endif
 }
 
+// Local patch: while idle, keep the microphone sources and ring buffers running
+// so they always hold the latest audio (RingBuffer::write drops the oldest bytes
+// when full), but only while the on-device wake word is listening and Home
+// Assistant is connected, the only times a wake-word start can happen.
 void VoiceAssistant::update_pre_roll_() {
 #ifdef USE_MICRO_WAKE_WORD
   bool wanted =
@@ -458,7 +460,9 @@ void VoiceAssistant::upload_debug_pre_roll_() {
   config.url = this->debug_pre_roll_url_;
   config.method = HTTP_METHOD_POST;
   config.timeout_ms = 10000;
+#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
   config.crt_bundle_attach = esp_crt_bundle_attach;  // for an https:// URL
+#endif
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr) {
     ESP_LOGW(TAG, "Debug pre-roll upload: couldn't create an HTTP client");
@@ -762,10 +766,13 @@ void VoiceAssistant::loop() {
       if (this->mic_source2_) {
         is_running2 = this->mic_source2_->is_running();
       }
-      // Local patch: stop unconditionally, as a source still starting isn't running
-      // yet (pre_roll starts them while idle); stop() does nothing to a stopped one.
-      this->mic_source_->stop();
-      if (this->mic_source2_) {
+      // Local patch: with pre_roll, which starts the sources while idle, also stop a
+      // source still starting; stop() does nothing to a stopped one.
+      const bool stop_starting = this->pre_roll_ms_ > 0;
+      if (is_running || stop_starting) {
+        this->mic_source_->stop();
+      }
+      if (this->mic_source2_ && (is_running2 || stop_starting)) {
         this->mic_source2_->stop();
       }
       if (is_running || is_running2) {

@@ -302,9 +302,12 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components import esp32
 
         cg.add_define("USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL")
-        esp32.include_builtin_idf_component("esp_http_client")
+        esp32.request_http_client()
+        url = config[CONF_DEBUG_PRE_ROLL_URL]
+        if url.startswith("https:"):
+            esp32.require_certificate_bundle()
         cg.add(var.set_debug_pre_roll_max_ms(debug_pre_roll_ms))
-        cg.add(var.set_debug_pre_roll_url(config[CONF_DEBUG_PRE_ROLL_URL]))
+        cg.add(var.set_debug_pre_roll_url(url))
 
     cg.add_optional(var.set_vad_threshold, config.get(CONF_VAD_THRESHOLD))
 
