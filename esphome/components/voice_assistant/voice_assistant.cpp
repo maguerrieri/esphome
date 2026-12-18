@@ -650,7 +650,8 @@ void VoiceAssistant::loop() {
       // a Home Assistant-initiated start or a follow-up turn starts clean, as stock.
       // Only while the idle microphone has been recording: otherwise the buffers
       // hold what was left of the last request.
-      bool keep_pre_roll = this->wake_word_start_ && this->mic_source_->is_running();
+      bool keep_pre_roll = this->wake_word_start_ && this->mic_source_->is_running() &&
+                           (this->mic_source2_ == nullptr || this->mic_source2_->is_running());
       this->wake_word_start_ = false;
       if (this->pre_roll_ms_ > 0 && keep_pre_roll) {
         size_t keep_bytes = this->pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t);
