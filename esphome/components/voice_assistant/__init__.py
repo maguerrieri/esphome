@@ -71,18 +71,31 @@ VoiceAssistant = voice_assistant_ns.class_("VoiceAssistant", cg.Component)
 Timer = voice_assistant_ns.struct("Timer")
 
 
+def _validate_pre_roll(config: ConfigType) -> ConfigType:
+    # Idle recording follows this micro_wake_word, so without it pre_roll does nothing.
+    if (
+        config[CONF_PRE_ROLL].total_milliseconds > 0
+        and CONF_MICRO_WAKE_WORD not in config
+    ):
+        raise cv.Invalid(f"{CONF_PRE_ROLL} needs {CONF_MICRO_WAKE_WORD}")
+    return config
+
+
 def _validate_debug_pre_roll(config):
+    from esphome.components import socket
     from esphome.core import CORE
 
     if config[CONF_DEBUG_PRE_ROLL].total_milliseconds == 0:
         return config
     if CONF_DEBUG_PRE_ROLL_URL not in config:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs {CONF_DEBUG_PRE_ROLL_URL}")
+    if not config[CONF_DEBUG_PRE_ROLL_URL].startswith(("http:", "https:")):
+        raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL_URL} must be an http or https URL")
     if config[CONF_PRE_ROLL].total_milliseconds == 0:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs {CONF_PRE_ROLL}")
     if not CORE.is_esp32:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs an ESP32")
-    return config
+    return socket.consume_sockets(1, "voice_assistant.debug_pre_roll")(config)
 
 
 _UPGRADING_ESPHOME = '"Upgrading ESPHome" in voice-pe/PRE_ROLL.md, in maguerrieri/home.'
@@ -262,6 +275,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
+    _validate_pre_roll,
     _validate_debug_pre_roll,
 )
 
