@@ -239,6 +239,7 @@ void VoiceAssistant::clear_buffers_(size_t keep_bytes) {
     // buffers while idle, and update_pre_roll_() cleared them (releasing any item
     // a source still held) when the microphone restarted, so plain reads are safe.
     uint8_t scratch[1024];
+    bool trimmed = true;
     for (const auto &weak : {this->ring_buffer_, this->ring_buffer2_}) {
       std::shared_ptr<ring_buffer::RingBuffer> rb = weak.lock();
       if (rb == nullptr) {
@@ -248,10 +249,25 @@ void VoiceAssistant::clear_buffers_(size_t keep_bytes) {
       while (available > keep_bytes) {
         size_t chunk = std::min(sizeof(scratch), available - keep_bytes);
         chunk -= chunk % sizeof(int16_t);
-        if (chunk == 0 || rb->read(scratch, chunk) == 0) {
+        if (chunk == 0) {
+          break;
+        }
+        // A short wait rides out the microphone task dropping old audio from a full buffer.
+        if (rb->read(scratch, chunk, pdMS_TO_TICKS(10)) == 0) {
+          trimmed = false;
           break;
         }
         available = rb->available();
+      }
+    }
+    if (!trimmed) {
+      // Better no pre-roll than older audio, or channels covering different times.
+      ESP_LOGW(TAG, "Couldn't trim the pre-roll; starting without it");
+      if (this->audio_source_ != nullptr) {
+        this->audio_source_->clear_buffered_data();
+      }
+      if (this->audio_source2_ != nullptr) {
+        this->audio_source2_->clear_buffered_data();
       }
     }
   }
@@ -345,7 +361,9 @@ void VoiceAssistant::capture_debug_pre_roll_(size_t keep_bytes) {
     // pre-roll starts. A short wait rides out the microphone task's own reads.
     size_t available_now;
     while ((available_now = rbs[c]->available()) > keep_bytes + len) {
-      if (rbs[c]->read(buffer, std::min(available_now - keep_bytes - len, CHUNK), pdMS_TO_TICKS(10)) == 0) {
+      // Capped at the buffer's size, which a short debug_pre_roll makes smaller than CHUNK.
+      size_t drop = std::min({available_now - keep_bytes - len, CHUNK, this->debug_pre_roll_capacity_});
+      if (rbs[c]->read(buffer, drop, pdMS_TO_TICKS(10)) == 0) {
         break;
       }
     }
@@ -600,9 +618,14 @@ void VoiceAssistant::loop() {
       // doesn't compete with the voice stream.
       if (this->debug_pre_roll_pending_) {
         this->debug_pre_roll_pending_ = false;
-        xTaskNotifyGive(this->debug_upload_task_handle_);
+        if (this->debug_pre_roll_ms_ > 0) {
+          xTaskNotifyGive(this->debug_upload_task_handle_);
+        } else {
+          this->debug_upload_busy_.store(false);  // turned off since the capture: drop it
+        }
       }
 #endif
+      this->wake_word_start_ = false;  // Local patch: a start that never ran doesn't count
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
         this->idle_trigger_.trigger();
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
@@ -625,7 +648,9 @@ void VoiceAssistant::loop() {
       this->pre_roll_alloc_failed_ = false;
       // Local patch: keep the pre-roll only for a wake-word start. A button press,
       // a Home Assistant-initiated start or a follow-up turn starts clean, as stock.
-      bool keep_pre_roll = this->wake_word_start_;
+      // Only while the idle microphone has been recording: otherwise the buffers
+      // hold what was left of the last request.
+      bool keep_pre_roll = this->wake_word_start_ && this->mic_source_->is_running();
       this->wake_word_start_ = false;
       if (this->pre_roll_ms_ > 0 && keep_pre_roll) {
         size_t keep_bytes = this->pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t);
@@ -1462,7 +1487,10 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
     // Waiting for playback to start here too, not for it to finish.
     this->start_playback_timeout_(this->tts_playback_start_timeout_);
 
-    if (this->continuous_) {
+    this->wake_word_start_ = false;  // Local patch
+    // Local patch: with pre_roll the microphone records while idle, so stop it
+    // too; STOP_MICROPHONE moves straight on when nothing is running.
+    if (this->continuous_ || this->pre_roll_ms_ > 0) {
       this->set_state_(State::STOP_MICROPHONE, State::STREAMING_RESPONSE);
     } else {
       this->set_state_(State::STREAMING_RESPONSE, State::STREAMING_RESPONSE);
