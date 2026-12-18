@@ -134,6 +134,9 @@ enum class Phase : uint8_t {
   UPDATE_TRANSFER,  // one LD_IMG_AREA, time-sliced row streaming, one LD_IMG_END
   UPDATE_REFRESH,   // wait LUT idle, optionally enable 1bpp, send DPY_BUF_AREA
   UPDATE_SLEEP,     // optional deep sleep
+  // Shutdown flow
+  SHUTDOWN_WAIT,  // wait for the panel refresh to end, then put the controller to sleep
+  SHUTDOWN_DONE,
 };
 
 class IT8951Display : public Display,
@@ -149,7 +152,8 @@ class IT8951Display : public Display,
   void setup() override;
   void loop() override;
   void dump_config() override;
-  void on_safe_shutdown() override;
+  bool teardown() override;
+  void on_powerdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
   // --- Config setters (called from generated code) ---
@@ -196,15 +200,17 @@ class IT8951Display : public Display,
   void fill(Color color) override;
   void clear() override { this->fill(Color::WHITE); }
   void draw_pixel_at(int x, int y, Color color) override;
+  int get_width() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->height_ : this->width_; }
+  int get_height() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->width_ : this->height_; }
+  bool pixel_axes_swapped() const override { return this->effective_transform_ & TRANSFORM_SWAP_XY; }
+
+ protected:
   // Bulk pixel blit (used by LVGL and image rendering). Overridden to write
   // straight into the framebuffer, avoiding the base class's per-pixel
   // draw_pixel_at overhead (watchdog feed, clipping test, dirty-box clamps).
-  void draw_pixels_at(int x_start, int y_start, int w, int h, const uint8_t *ptr, ColorOrder order,
-                      ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) override;
-  int get_width() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->height_ : this->width_; }
-  int get_height() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->width_ : this->height_; }
+  void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, ColorBitness bitness,
+                            bool big_endian, int x_offset, int y_offset, int x_pad) override;
 
- protected:
   int get_height_internal() override { return this->height_; }
   int get_width_internal() override { return this->width_; }
 
@@ -236,6 +242,7 @@ class IT8951Display : public Display,
   void enqueue_(OpType type, uint16_t a = 0, uint16_t b = 0);
   void prepend_(OpType type, uint16_t a = 0, uint16_t b = 0);
   bool is_busy_() const;
+  void run_next_op_();
   void process_op_(const Op &op);
   void advance_phase_();
   void set_phase_(Phase next);
@@ -266,6 +273,7 @@ class IT8951Display : public Display,
   void enqueue_update_transfer_();
   void enqueue_update_refresh_();
   void enqueue_update_sleep_();
+  void enqueue_lut_idle_poll_();
 
   bool prepare_update_region_(UpdateMode &mode);
 

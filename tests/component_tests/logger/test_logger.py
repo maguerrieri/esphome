@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from esphome.components.logger import validate_task_log_buffer_alignment
+from esphome.components.logger import CONFIG_SCHEMA, validate_task_log_buffer_alignment
 from esphome.config_validation import Invalid
 from esphome.const import PlatformFramework
 from esphome.core import CORE
@@ -138,3 +138,107 @@ def test_task_log_buffer_size_unaligned_allowed_on_libretiny(
 ) -> None:
     set_core_config(PlatformFramework.BK72XX_ARDUINO)
     assert validate_task_log_buffer_alignment(641) == 641
+
+
+@pytest.mark.parametrize(
+    ("config", "log_v2"),
+    [
+        pytest.param("test_logger_idf6_esp_idf.yaml", True, id="native"),
+        pytest.param("test_logger_idf6_platformio.yaml", False, id="platformio"),
+    ],
+)
+def test_log_v2_only_on_native_toolchain(
+    generate_main: Callable[[str | Path], str],
+    config: str,
+    log_v2: bool,
+) -> None:
+    """PlatformIO links the bootloader with the app's build flags, so the wrap has no target there."""
+    from esphome.components.esp32 import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
+
+    generate_main(f"tests/component_tests/logger/{config}")
+
+    assert ("-Wl,--wrap=esp_log_format" in CORE.build_flags) is log_v2
+    assert ("USE_ESP32_LOG_V2" in {d.name for d in CORE.defines}) is log_v2
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert ("CONFIG_LOG_VERSION_2" in sdkconfig) is log_v2
+
+
+@pytest.mark.parametrize(
+    ("config", "usb_cdc"),
+    [
+        pytest.param("test_logger_rp2_usb_cdc.yaml", True, id="usb_cdc"),
+        pytest.param("test_logger_rp2_uart0.yaml", False, id="uart0"),
+    ],
+)
+def test_rp2_usb_cdc_selection_define(
+    generate_main: Callable[[str | Path], str],
+    config: str,
+    usb_cdc: bool,
+) -> None:
+    """The USB CDC crash replay only compiles in when the logger uses USB CDC."""
+    generate_main(f"tests/component_tests/logger/{config}")
+
+    assert (
+        "USE_LOGGER_UART_SELECTION_USB_CDC" in {d.name for d in CORE.defines}
+    ) is usb_cdc
+
+
+@pytest.mark.parametrize(
+    ("buffer_size", "level", "expected"),
+    [
+        (0, "NONE", "NONE"),
+        (512, "ERROR", "ERROR"),
+        (512, "WARN", "WARN"),
+        (0, "INFO", "WARN"),
+    ],
+)
+def test_implicit_boot_log_level_respects_global_level(
+    set_core_config: SetCoreConfigCallable,
+    buffer_size: int,
+    level: str,
+    expected: str,
+) -> None:
+    """The full schema supplies a usable default even when logging is disabled."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    config = CONFIG_SCHEMA({"level": level, "boot_log_buffer_size": buffer_size})
+    assert config["boot_log_level"] == expected
+
+
+@pytest.mark.parametrize(
+    ("buffer_size", "level", "boot_level", "valid"),
+    [
+        (0, "NONE", "NONE", True),
+        (512, "DEBUG", "INFO", True),
+        (0, "ERROR", "WARN", False),
+        (512, "WARN", "INFO", False),
+    ],
+)
+def test_explicit_boot_log_level_is_preserved_or_rejected(
+    set_core_config: SetCoreConfigCallable,
+    buffer_size: int,
+    level: str,
+    boot_level: str,
+    valid: bool,
+) -> None:
+    """An explicit level must still fit within the compiled global level."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    config = {
+        "level": level,
+        "boot_log_level": boot_level,
+        "boot_log_buffer_size": buffer_size,
+    }
+    if valid:
+        assert CONFIG_SCHEMA(config)["boot_log_level"] == boot_level
+    else:
+        with pytest.raises(Invalid, match="boot log level"):
+            CONFIG_SCHEMA(config)
+
+
+def test_default_global_and_boot_log_levels(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Omitting both options retains DEBUG logging and WARN boot capture."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    config = CONFIG_SCHEMA({})
+    assert config["level"] == "DEBUG"
+    assert config["boot_log_level"] == "WARN"
