@@ -263,7 +263,7 @@ class VoiceAssistant final : public Component {
   static void debug_upload_task_(void *arg);
   uint8_t *debug_pre_roll_[2]{nullptr, nullptr};  // one buffer per channel, in PSRAM
   size_t debug_pre_roll_capacity_{0};
-  size_t debug_pre_roll_len_{0};       // bytes per channel in the current capture
+  size_t debug_pre_roll_len_{0};  // bytes per channel in the current capture
   size_t debug_pre_roll_channels_{0};
   bool debug_pre_roll_pending_{false};  // captured, waiting for the request to end
   uint32_t debug_pre_roll_captured_at_{0};

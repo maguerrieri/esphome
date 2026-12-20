@@ -181,7 +181,8 @@ bool VoiceAssistant::allocate_buffers_() {
 #endif
 
   if (this->audio_source_ == nullptr) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate ring buffer");
       return false;
@@ -197,7 +198,8 @@ bool VoiceAssistant::allocate_buffers_() {
 
   // Second microphone channel
   if ((this->mic_source2_ != nullptr) && (this->audio_source2_ == nullptr)) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate second ring buffer");
       return false;
@@ -374,7 +376,8 @@ void VoiceAssistant::capture_debug_pre_roll_(size_t keep_bytes) {
   if (available <= keep_bytes) {
     return;
   }
-  size_t len = std::min<size_t>(this->debug_pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t), available - keep_bytes);
+  size_t len =
+      std::min<size_t>(this->debug_pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t), available - keep_bytes);
   len = std::min(len, this->debug_pre_roll_capacity_);
   len -= len % sizeof(int16_t);
   // Small reads, so the microphone task is never held off for long.
