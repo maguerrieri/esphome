@@ -326,7 +326,12 @@ void VoiceAssistant::update_pre_roll_() {
   // Both channels: a channel left stopped is restarted, and while one is still
   // starting the buffers keep being cleared so the channels stay in step.
   bool running = this->mic_source_->is_running() && (this->mic_source2_ == nullptr || this->mic_source2_->is_running());
-  if (running || this->pre_roll_alloc_failed_) {
+  if (running) {
+    return;
+  }
+  if (this->pre_roll_alloc_failed_) {
+    // Also frees what a failed pipeline start left allocated; nothing once freed.
+    this->deallocate_buffers_();
     return;
   }
   if (!this->allocate_buffers_()) {
