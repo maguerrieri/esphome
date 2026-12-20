@@ -71,18 +71,31 @@ VoiceAssistant = voice_assistant_ns.class_("VoiceAssistant", cg.Component)
 Timer = voice_assistant_ns.struct("Timer")
 
 
+def _validate_pre_roll(config: ConfigType) -> ConfigType:
+    # Idle recording follows this micro_wake_word, so without it pre_roll does nothing.
+    if (
+        config[CONF_PRE_ROLL].total_milliseconds > 0
+        and CONF_MICRO_WAKE_WORD not in config
+    ):
+        raise cv.Invalid(f"{CONF_PRE_ROLL} needs {CONF_MICRO_WAKE_WORD}")
+    return config
+
+
 def _validate_debug_pre_roll(config):
+    from esphome.components import socket
     from esphome.core import CORE
 
     if config[CONF_DEBUG_PRE_ROLL].total_milliseconds == 0:
         return config
     if CONF_DEBUG_PRE_ROLL_URL not in config:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs {CONF_DEBUG_PRE_ROLL_URL}")
+    if not config[CONF_DEBUG_PRE_ROLL_URL].startswith(("http:", "https:")):
+        raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL_URL} must be an http or https URL")
     if config[CONF_PRE_ROLL].total_milliseconds == 0:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs {CONF_PRE_ROLL}")
     if not CORE.is_esp32:
         raise cv.Invalid(f"{CONF_DEBUG_PRE_ROLL} needs an ESP32")
-    return config
+    return socket.consume_sockets(1, "voice_assistant.debug_pre_roll")(config)
 
 
 _UPGRADING_ESPHOME = '"Upgrading ESPHome" in voice-pe/PRE_ROLL.md, in maguerrieri/home.'
@@ -98,7 +111,9 @@ def _merged_esphome_release() -> str:
 
     const = Path(__file__).resolve().parents[2] / "const.py"
     try:
-        tree = ast.parse(const.read_text(), str(const))
+        # Bytes: ast.parse decodes them as Python does, whatever the locale, and
+        # reports bad UTF-8 as a SyntaxError.
+        tree = ast.parse(const.read_bytes(), str(const))
     except OSError as err:
         raise cv.Invalid(
             f"This voice_assistant is maguerrieri/esphome's voice-pe, but it can't read "
@@ -262,6 +277,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
+    _validate_pre_roll,
     _validate_debug_pre_roll,
 )
 
@@ -302,9 +318,12 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components import esp32
 
         cg.add_define("USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL")
-        esp32.include_builtin_idf_component("esp_http_client")
+        esp32.request_http_client()
+        url = config[CONF_DEBUG_PRE_ROLL_URL]
+        if url.startswith("https:"):
+            esp32.require_certificate_bundle()
         cg.add(var.set_debug_pre_roll_max_ms(debug_pre_roll_ms))
-        cg.add(var.set_debug_pre_roll_url(config[CONF_DEBUG_PRE_ROLL_URL]))
+        cg.add(var.set_debug_pre_roll_url(url))
 
     cg.add_optional(var.set_vad_threshold, config.get(CONF_VAD_THRESHOLD))
 
