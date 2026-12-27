@@ -76,12 +76,17 @@ Timer = voice_assistant_ns.struct("Timer")
 
 
 def _validate_pre_roll(config: ConfigType) -> ConfigType:
+    if config[CONF_PRE_ROLL].total_milliseconds == 0:
+        return config
     # Idle recording follows this micro_wake_word, so without it pre_roll does nothing.
-    if (
-        config[CONF_PRE_ROLL].total_milliseconds > 0
-        and CONF_MICRO_WAKE_WORD not in config
-    ):
+    if CONF_MICRO_WAKE_WORD not in config:
         raise cv.Invalid(f"{CONF_PRE_ROLL} needs {CONF_MICRO_WAKE_WORD}")
+    # Each one runs the idle microphone and sizes the ring buffers its own way.
+    if CONF_WAKE_WORD_AUDIO in config:
+        raise cv.Invalid(
+            f"{CONF_PRE_ROLL} can't be used with {CONF_WAKE_WORD_AUDIO}, since both record "
+            f"while idle. Remove {CONF_WAKE_WORD_AUDIO}, or set {CONF_PRE_ROLL} to 0ms."
+        )
     return config
 
 
