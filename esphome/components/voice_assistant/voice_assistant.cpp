@@ -299,9 +299,9 @@ void VoiceAssistant::clear_buffers_(bool clear_microphone_audio) {
 #endif
 }
 
-// Local patch: nothing reads the ring buffers while idle, and update_pre_roll_()
-// cleared them (releasing any item a source still held) when the microphone
-// restarted, so plain reads are safe.
+// Local patch: plain reads are safe here, because nothing reads the ring buffers
+// while idle, and clear_buffers_() released any item a source still held, when the
+// microphone restarted or just before this call.
 bool VoiceAssistant::trim_pre_roll_(size_t keep_bytes) {
   uint8_t scratch[1024];
   for (const auto &weak : {this->ring_buffer_, this->ring_buffer2_}) {
@@ -318,7 +318,7 @@ bool VoiceAssistant::trim_pre_roll_(size_t keep_bytes) {
       }
       // A short wait rides out the microphone task dropping old audio from a full buffer.
       if (rb->read(scratch, chunk, pdMS_TO_TICKS(10)) == 0) {
-        ESP_LOGW(TAG, "Couldn't drop old microphone audio in time");
+        ESP_LOGW(TAG, "Couldn't drop old microphone audio in time; trying again");
         return false;
       }
       available = rb->available();
@@ -483,23 +483,18 @@ void VoiceAssistant::upload_debug_pre_roll_() {
   const uint32_t samples = this->debug_pre_roll_len_ / sizeof(int16_t);
   const uint32_t data_bytes = samples * channels * sizeof(int16_t);
   uint8_t header[44];
-  auto put = [&header](size_t at, uint32_t value, size_t bytes) {
-    for (size_t i = 0; i < bytes; i++) {
-      header[at + i] = (value >> (8 * i)) & 0xff;
-    }
-  };
   memcpy(header, "RIFF", 4);
-  put(4, 36 + data_bytes, 4);
+  put_le32(header + 4, 36 + data_bytes);
   memcpy(header + 8, "WAVEfmt ", 8);
-  put(16, 16, 4);
-  put(20, 1, 2);  // PCM
-  put(22, channels, 2);
-  put(24, SAMPLE_RATE_HZ, 4);
-  put(28, SAMPLE_RATE_HZ * channels * sizeof(int16_t), 4);
-  put(32, channels * sizeof(int16_t), 2);
-  put(34, 16, 2);
+  put_le32(header + 16, 16);
+  put_le16(header + 20, 1);  // PCM
+  put_le16(header + 22, channels);
+  put_le32(header + 24, SAMPLE_RATE_HZ);
+  put_le32(header + 28, SAMPLE_RATE_HZ * channels * sizeof(int16_t));
+  put_le16(header + 32, channels * sizeof(int16_t));
+  put_le16(header + 34, 16);
   memcpy(header + 36, "data", 4);
-  put(40, data_bytes, 4);
+  put_le32(header + 40, data_bytes);
 
   esp_http_client_config_t config = {};
   config.url = this->debug_pre_roll_url_;
@@ -759,17 +754,20 @@ void VoiceAssistant::loop() {
 #ifdef USE_VOICE_ASSISTANT_DEBUG_PRE_ROLL
         this->capture_debug_pre_roll_(keep_bytes);
 #endif
-        // After a failed trim, better no pre-roll than older audio, or channels covering different times.
-        this->clear_buffers_(!this->trim_pre_roll_(keep_bytes));
+        if (!this->trim_pre_roll_(keep_bytes)) {
+          return;  // the next pass starts without a pre-roll, since wake_word_start_ is now false
+        }
+        this->clear_buffers_(false);
       } else {
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
         this->clear_buffers_(!this->wake_word_audio_buffering_);
 #else
         this->clear_buffers_();
 #endif
-        if (this->pre_roll_ms_ > 0) {
-          // That doesn't wait, so it can leave old audio if the idle microphone is writing just then.
-          this->trim_pre_roll_(0);
+        // That clear gives up if the idle microphone is writing just then. Audio from before this
+        // start must not be sent, so drop what is left, or try again on the next pass.
+        if (this->pre_roll_ms_ > 0 && !this->trim_pre_roll_(0)) {
+          return;
         }
       }
 

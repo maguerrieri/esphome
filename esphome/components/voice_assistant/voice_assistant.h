@@ -206,7 +206,8 @@ class VoiceAssistant final : public Component {
   bool is_running_or_continuous() const { return this->is_running() || this->is_continuous(); }
 
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
-  // Local patch: audio kept from before a wake-word start (0 = stock behavior).
+  // Local patch: audio kept from before a wake-word start (0 = stock behavior). Set it
+  // only before setup(); the idle recording doesn't follow a later change.
   void set_pre_roll_ms(uint32_t pre_roll_ms) { this->pre_roll_ms_ = pre_roll_ms; }
   // Local patch: audio from before the pre-roll, uploaded to a URL as a WAV after a
   // wake-word start. The max sizes the buffers; set_debug_pre_roll_ms lowers it at
