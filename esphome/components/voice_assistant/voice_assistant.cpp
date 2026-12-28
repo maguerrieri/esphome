@@ -95,7 +95,7 @@ void VoiceAssistant::setup() {
       ok = (this->debug_pre_roll_[1] = allocator.allocate(this->debug_pre_roll_capacity_)) != nullptr;
     }
     if (ok) {
-      ok = xTaskCreate(VoiceAssistant::debug_upload_task_, "va_debug_preroll", 6144, this, 1,
+      ok = xTaskCreate(VoiceAssistant::debug_upload_task_, "va_dbg_preroll", 6144, this, 1,
                        &this->debug_upload_task_handle_) == pdPASS;
     }
     if (!ok) {
@@ -318,7 +318,7 @@ bool VoiceAssistant::trim_pre_roll_(size_t keep_bytes) {
       }
       // A short wait rides out the microphone task dropping old audio from a full buffer.
       if (rb->read(scratch, chunk, pdMS_TO_TICKS(10)) == 0) {
-        ESP_LOGW(TAG, "Couldn't trim the pre-roll; starting without it");
+        ESP_LOGW(TAG, "Couldn't drop old microphone audio in time");
         return false;
       }
       available = rb->available();
@@ -341,7 +341,8 @@ void VoiceAssistant::set_debug_pre_roll_ms(uint32_t ms) {
 // Local patch: while idle, keep the microphone sources and ring buffers running
 // so they always hold the latest audio (RingBuffer::write drops the oldest bytes
 // when full), but only while the on-device wake word is listening and Home
-// Assistant is connected, the only times a wake-word start can happen.
+// Assistant is connected. If microWakeWord stops after a detection and the start
+// comes later, after a delay, the pre-roll is gone by then.
 void VoiceAssistant::update_pre_roll_() {
 #ifdef USE_MICRO_WAKE_WORD
   bool wanted =
@@ -512,16 +513,22 @@ void VoiceAssistant::upload_debug_pre_roll_() {
     ESP_LOGW(TAG, "Debug pre-roll upload: couldn't create an HTTP client");
     return;
   }
-  esp_http_client_set_header(client, "Content-Type", "audio/wav");
   char age[12];
   snprintf(age, sizeof(age), "%" PRIu32, static_cast<uint32_t>(millis() - this->debug_pre_roll_captured_at_));
-  esp_http_client_set_header(client, "X-Capture-Age-Ms", age);
   // Lets Home Assistant look only at this device's runs.
   char mac[MAC_ADDRESS_BUFFER_SIZE];
   get_mac_address_into_buffer(mac);
-  esp_http_client_set_header(client, "X-Device-MAC", mac);
+  esp_err_t err = esp_http_client_set_header(client, "Content-Type", "audio/wav");
+  if (err == ESP_OK) {
+    err = esp_http_client_set_header(client, "X-Capture-Age-Ms", age);
+  }
+  if (err == ESP_OK) {
+    err = esp_http_client_set_header(client, "X-Device-MAC", mac);
+  }
+  if (err == ESP_OK) {
+    err = esp_http_client_open(client, sizeof(header) + data_bytes);
+  }
   const char *failure = nullptr;
-  esp_err_t err = esp_http_client_open(client, sizeof(header) + data_bytes);
   if (err != ESP_OK) {
     failure = esp_err_to_name(err);
   } else if (!http_write_all(client, header, sizeof(header))) {
@@ -743,6 +750,9 @@ void VoiceAssistant::loop() {
       // hold what was left of the last request.
       bool keep_pre_roll = this->wake_word_start_ && this->mic_source_->is_running() &&
                            (this->mic_source2_ == nullptr || this->mic_source2_->is_running());
+      if (this->pre_roll_ms_ > 0 && this->wake_word_start_ && !keep_pre_roll) {
+        ESP_LOGW(TAG, "No pre-roll for this wake word: the microphone wasn't recording before it");
+      }
       this->wake_word_start_ = false;
       if (this->pre_roll_ms_ > 0 && keep_pre_roll) {
         size_t keep_bytes = this->pre_roll_ms_ * SAMPLE_RATE_HZ / 1000 * sizeof(int16_t);
@@ -757,6 +767,10 @@ void VoiceAssistant::loop() {
 #else
         this->clear_buffers_();
 #endif
+        if (this->pre_roll_ms_ > 0) {
+          // That doesn't wait, so it can leave old audio if the idle microphone is writing just then.
+          this->trim_pre_roll_(0);
+        }
       }
 
       this->mic_source_->start();

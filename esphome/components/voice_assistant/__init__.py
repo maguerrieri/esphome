@@ -196,6 +196,7 @@ CONFIG_SCHEMA = cv.All(
             # Keep this much audio from before a wake-word start, so a command said
             # straight after an on-device wake word keeps its first word. The ring
             # buffer (1536 ms, or more with debug_pre_roll) also holds the pipeline start.
+            # If the start comes after a delay, micro_wake_word needs stop_after_detection: false.
             cv.Optional(CONF_PRE_ROLL, default="0ms"): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(max=cv.TimePeriod(milliseconds=500)),
